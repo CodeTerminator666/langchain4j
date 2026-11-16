@@ -238,11 +238,21 @@ jobs:
           CI_DELAY_SECONDS_VERTEX_AI_GEMINI: 12
           CI_DELAY_SECONDS_VOYAGE_AI: 22
 
+      # Removes secrets from the test output before anything publishes it (see the action)
+      - name: Upload Test Reports
+        id: test-reports
+        if: always() # always run even if the previous step failed or was cancelled
+        uses: ./.github/actions/remove-secrets
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+          name: Test-Reports-${{ strategy.job-index }}
+          path: '**/target/*-reports/*'
+
       - name: Clean Docker
         run: docker system prune -af || true
 
       - name: Publish Test Summary
-        if: always()
+        if: always() && steps.test-reports.outputs.complete == 'true'
         run: |
           python3 << 'PYEOF'
           import xml.etree.ElementTree as ET
@@ -294,23 +304,18 @@ jobs:
                       f.write(f'\n*... and {len(failed_tests) - 50} more*\n')
           PYEOF
 
-      - name: Upload Test Reports
-        if: always() # always run even if the previous step failed or was cancelled
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: Test-Reports-${{ strategy.job-index }}
-          path: '**/target/*-reports/*'
-
       - name: Upload JaCoCo Reports
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: ./.github/actions/remove-secrets
         with:
+          secrets-json: ${{ toJSON(secrets) }}
           name: jacoco-${{ strategy.job-index }}
           path: '**/target/site/jacoco/**'
 
       - name: Upload JaCoCo Execution Data
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: ./.github/actions/remove-secrets
         with:
+          secrets-json: ${{ toJSON(secrets) }}
           name: jacoco-exec-${{ strategy.job-index }}
           path: '**/target/jacoco.exec'

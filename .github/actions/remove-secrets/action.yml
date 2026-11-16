@@ -1,0 +1,70 @@
+name: Remove secrets and upload
+description: >
+  Replaces every secret value, and everything that looks like a credential, with *** in the given files, then uploads
+  them as an artifact, but only if every file could be cleaned. GitHub masks secrets in the job log, but not in
+  artifacts, and the artifacts of a public repository can be downloaded by anyone. Fails the job when it found a
+  credential (not for secrets such as a deployment name or a region): some test or library logs it.
+  Every artifact is uploaded through this action (checked by .github/scripts/check-artifact-uploads.py). A step that
+  publishes these files in another way, such as in the step summary, must run only when the output complete is 'true'.
+
+inputs:
+  secrets-json:
+    description: All secrets of the workflow, as JSON (the expression toJSON(secrets))
+    required: true
+  path:
+    description: Glob patterns (one per line) of the files to clean, and to upload if a name is given
+    required: true
+  name:
+    description: Name of the artifact; leave it empty to only clean the files, e.g. before a step summary reads them
+    required: false
+    default: ''
+  extra-paths:
+    description: Glob patterns (one per line) of further files to clean without uploading them, e.g. a build log
+    required: false
+    default: ''
+  retention-days:
+    description: Days to keep the artifact
+    required: false
+    default: '14'
+
+outputs:
+  complete:
+    description: "'true' once every file was cleaned"
+    value: ${{ steps.remove.outputs.complete }}
+
+runs:
+  using: composite
+  steps:
+    - name: Remove secrets
+      id: remove
+      shell: bash
+      env:
+        SECRETS_JSON: ${{ inputs.secrets-json }}
+        SCRUB_PATHS: |
+          ${{ inputs.path }}
+          ${{ inputs.extra-paths }}
+      run: python3 "$GITHUB_ACTION_PATH/remove_secrets.py"
+
+    - name: Upload
+      if: always() && steps.remove.outputs.complete == 'true' && inputs.name != ''
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        retention-days: ${{ inputs.retention-days }}
+
+    - name: Fail if not every file was cleaned or a credential was found
+      if: always()
+      shell: bash
+      env:
+        COMPLETE: ${{ steps.remove.outputs.complete }}
+        LEAKED: ${{ steps.remove.outputs.leaked }}
+      run: |
+        if [ "$COMPLETE" != true ]; then
+          echo "::error::Secrets could not be removed from every file, so nothing was uploaded (see the step above)"
+          exit 1
+        fi
+        if [ -n "$LEAKED" ]; then
+          echo "$LEAKED was found in the files and replaced with ***; see the error above and the step summary"
+          exit 1
+        fi
